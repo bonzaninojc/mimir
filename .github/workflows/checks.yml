@@ -1,0 +1,40 @@
+name: Foundation checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r backend/requirements-dev.lock && pip install --no-deps -e backend
+      - run: cd backend && pytest && ruff check .
+      - run: python backend/scripts/export_openapi.py && git diff --exit-code packages/contracts/openapi.json
+      - run: docker compose --profile test run --build --rm backend-tests
+        env:
+          POSTGRES_PASSWORD: ci-disposable-password
+          MIMIR_API_TOKEN: ci-only-token-not-for-production-0123456789
+          MIMIR_ENCRYPTION_KEY: ci-test-placeholder
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run contracts && git diff --exit-code src/lib/api-types.ts
+      - run: npm run typecheck && npm test && npm run format:check && npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+        env:
+          CI: 'true'
+          NEXT_TELEMETRY_DISABLED: '1'
